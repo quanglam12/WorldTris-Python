@@ -12,8 +12,8 @@ class Button:
         self.hover_color = hover_color
         self.current_color = bg_color
 
-    def draw(self, surface):
-        mouse_pos = pygame.mouse.get_pos()
+    def draw(self, surface, mouse_pos):
+        """Cập nhật: Nhận mouse_pos từ ngoài vào để xử lý hover đúng tỉ lệ"""
         if self.rect.collidepoint(mouse_pos):
             self.current_color = self.hover_color
         else:
@@ -27,6 +27,7 @@ class Button:
         surface.blit(text_surf, text_rect)
 
     def is_clicked(self, event):
+        # Event đã được scale ở main.py trước khi truyền vào đây nên dùng trực tiếp
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
             if self.rect.collidepoint(event.pos):
                 return True
@@ -50,15 +51,17 @@ class Slider:
         pygame.draw.rect(surface, GRAY, self.rect, border_radius=5)
         pygame.draw.rect(surface, GREEN, self.knob_rect, border_radius=5)
 
-    def handle_event(self, event):
+    def handle_event(self, event, mouse_pos):
+        """Cập nhật: Cần mouse_pos đã scale để kéo thả chính xác"""
         if event.type == pygame.MOUSEBUTTONDOWN:
             if self.knob_rect.collidepoint(event.pos) or self.rect.collidepoint(event.pos):
                 self.dragging = True
         elif event.type == pygame.MOUSEBUTTONUP:
             self.dragging = False
         
+        # Logic kéo thả dùng mouse_pos đã scale
         if self.dragging and pygame.mouse.get_pressed()[0]:
-            mouse_x = pygame.mouse.get_pos()[0]
+            mouse_x = mouse_pos[0] # Sử dụng tọa độ x đã được scale
             mouse_x = max(self.rect.x, min(mouse_x, self.rect.right))
             ratio = (mouse_x - self.rect.x) / self.rect.width
             self.val = self.min_val + ratio * (self.max_val - self.min_val)
@@ -75,6 +78,7 @@ class InputBox:
         self.active = False
 
     def handle_event(self, event):
+        # Event đã được scale ở main.py
         if event.type == pygame.MOUSEBUTTONDOWN:
             if self.rect.collidepoint(event.pos):
                 self.active = not self.active
@@ -108,6 +112,8 @@ class UI:
         self.achieve_font = pygame.font.SysFont('Arial', 20, bold=True)
         self.desc_font = pygame.font.SysFont('Arial', 16)
         
+        self.mouse_pos = (0, 0) # Lưu tọa độ chuột ảo
+
         # Menu Buttons
         cx = SCREEN_WIDTH // 2 - 100
         cy = 100
@@ -148,7 +154,7 @@ class UI:
         self.input_dict = InputBox(SCREEN_WIDTH//2 - 100, 80, 140, 32, self.font)
         self.btn_add_word = Button(SCREEN_WIDTH//2 + 60, 80, 60, 32, "ADD", self.font, BLUE)
 
-        # Settings Specific Buttons (Fullscreen & Reset)
+        # Settings Buttons
         self.btn_fullscreen = Button(SCREEN_WIDTH//2 + 40, 340, 80, 30, "OFF", self.font, DARK_GRAY)
         self.btn_reset_defaults = Button(SCREEN_WIDTH - 170, SCREEN_HEIGHT - 60, 150, 40, "RESET DEFAULT", self.font, ORANGE)
 
@@ -157,19 +163,24 @@ class UI:
         self.btn_next_music = Button(SCREEN_WIDTH//2 + 80, 450, 40, 40, ">", self.big_font)
         self.btn_music_mode = Button(SCREEN_WIDTH//2 - 60, 500, 120, 40, "MODE", self.font, DARK_GRAY)
 
+    def update_mouse(self, pos):
+        """Cập nhật tọa độ chuột ảo từ main loop"""
+        self.mouse_pos = pos
+
     def draw_main_menu(self):
         self.surface.fill(BG_COLOR)
         title = self.title_font.render("WORDTRIS", True, YELLOW)
         self.surface.blit(title, (SCREEN_WIDTH//2 - title.get_width()//2, 30))
         
-        self.btn_play.draw(self.surface)
-        self.btn_load.draw(self.surface)
-        self.btn_tutorial.draw(self.surface)
-        self.btn_settings.draw(self.surface)
-        self.btn_unlocked.draw(self.surface)
-        self.btn_achievements.draw(self.surface)
-        self.btn_dict.draw(self.surface)
-        self.btn_quit.draw(self.surface)
+        # Truyền self.mouse_pos vào draw của button
+        self.btn_play.draw(self.surface, self.mouse_pos)
+        self.btn_load.draw(self.surface, self.mouse_pos)
+        self.btn_tutorial.draw(self.surface, self.mouse_pos)
+        self.btn_settings.draw(self.surface, self.mouse_pos)
+        self.btn_unlocked.draw(self.surface, self.mouse_pos)
+        self.btn_achievements.draw(self.surface, self.mouse_pos)
+        self.btn_dict.draw(self.surface, self.mouse_pos)
+        self.btn_quit.draw(self.surface, self.mouse_pos)
 
     def draw_settings_screen(self, music_slider, sfx_slider, speed_slider, current_track_name, mode_text, is_fullscreen):
         self.surface.fill(BG_COLOR)
@@ -188,15 +199,13 @@ class UI:
             val_txt = self.font.render(f"{int(slider.val)}", True, YELLOW)
             self.surface.blit(val_txt, (slider.rect.right + 20, slider.rect.y))
 
-        # --- FULLSCREEN TOGGLE ---
         fs_lbl = self.font.render("Fullscreen:", True, WHITE)
         self.surface.blit(fs_lbl, (SCREEN_WIDTH//2 - 100, 345))
         
         self.btn_fullscreen.text = "ON" if is_fullscreen else "OFF"
         self.btn_fullscreen.bg_color = GREEN if is_fullscreen else DARK_GRAY
-        self.btn_fullscreen.draw(self.surface)
+        self.btn_fullscreen.draw(self.surface, self.mouse_pos)
 
-        # --- MUSIC PLAYER SECTION ---
         music_y = 400
         lbl = self.big_font.render("Music Player", True, CYAN)
         self.surface.blit(lbl, (SCREEN_WIDTH//2 - lbl.get_width()//2, music_y))
@@ -205,13 +214,13 @@ class UI:
         track_surf = self.font.render(display_name, True, WHITE)
         self.surface.blit(track_surf, (SCREEN_WIDTH//2 - track_surf.get_width()//2, 460))
 
-        self.btn_prev_music.draw(self.surface)
-        self.btn_next_music.draw(self.surface)
+        self.btn_prev_music.draw(self.surface, self.mouse_pos)
+        self.btn_next_music.draw(self.surface, self.mouse_pos)
         self.btn_music_mode.text = mode_text
-        self.btn_music_mode.draw(self.surface)
+        self.btn_music_mode.draw(self.surface, self.mouse_pos)
         
-        self.btn_back.draw(self.surface)
-        self.btn_reset_defaults.draw(self.surface)
+        self.btn_back.draw(self.surface, self.mouse_pos)
+        self.btn_reset_defaults.draw(self.surface, self.mouse_pos)
 
     def draw_achievements_screen(self, achieve_manager, scroll_y):
         self.surface.fill(BG_COLOR)
@@ -219,7 +228,6 @@ class UI:
         self.surface.blit(title, (SCREEN_WIDTH//2 - title.get_width()//2, 20))
 
         ach_list = achieve_manager.get_all_achievements()
-        
         unlocked_count = sum(1 for a in ach_list if a["unlocked"])
         count_txt = self.font.render(f"Unlocked: {unlocked_count}/{len(ach_list)}", True, WHITE)
         self.surface.blit(count_txt, (SCREEN_WIDTH//2 - count_txt.get_width()//2, 70))
@@ -236,11 +244,9 @@ class UI:
         
         for i, ach in enumerate(ach_list):
             y_pos = start_draw_y + i * (item_h + 10)
-            
             if 100 < y_pos + item_h and y_pos < SCREEN_HEIGHT - 60:
                 box_color = (60, 60, 80) if ach["unlocked"] else (30, 30, 30)
                 border_color = YELLOW if ach["unlocked"] else GRAY
-                
                 item_rect = pygame.Rect(50, y_pos, SCREEN_WIDTH - 100, item_h)
                 pygame.draw.rect(self.surface, box_color, item_rect, border_radius=8)
                 pygame.draw.rect(self.surface, border_color, item_rect, 2, border_radius=8)
@@ -248,7 +254,6 @@ class UI:
                 text_color = WHITE if ach["unlocked"] else GRAY
                 name_surf = self.achieve_font.render(ach["name"], True, text_color)
                 desc_surf = self.desc_font.render(ach["desc"], True, text_color)
-                
                 self.surface.blit(name_surf, (item_rect.x + 15, item_rect.y + 10))
                 self.surface.blit(desc_surf, (item_rect.x + 15, item_rect.y + 40))
                 
@@ -258,7 +263,7 @@ class UI:
                 self.surface.blit(status_surf, (item_rect.right - 100, item_rect.centery - 10))
 
         self.surface.set_clip(clip_rect)
-        self.btn_back.draw(self.surface)
+        self.btn_back.draw(self.surface, self.mouse_pos)
 
     def draw_unlocked_screen(self, discovered_words, scroll_y):
         self.surface.fill(BG_COLOR)
@@ -290,7 +295,7 @@ class UI:
                     self.surface.blit(txt, (70, y_pos))
                     
         self.surface.set_clip(clip_rect)
-        self.btn_back.draw(self.surface)
+        self.btn_back.draw(self.surface, self.mouse_pos)
 
     def draw_dictionary_screen(self, dict_manager, scroll_y):
         self.surface.fill(BG_COLOR)
@@ -298,7 +303,6 @@ class UI:
         self.surface.blit(title, (SCREEN_WIDTH//2 - title.get_width()//2, 20))
 
         search_query = self.input_dict.text
-        
         if search_query:
             all_words = dict_manager.search_words(search_query)
             hint_msg = "Filtering..."
@@ -309,7 +313,7 @@ class UI:
             hint_color = GRAY
 
         self.input_dict.draw(self.surface)
-        self.btn_add_word.draw(self.surface)
+        self.btn_add_word.draw(self.surface, self.mouse_pos)
         
         hint = self.font.render(hint_msg, True, hint_color)
         self.surface.blit(hint, (SCREEN_WIDTH//2 - 80, 120))
@@ -336,7 +340,7 @@ class UI:
                     self.surface.blit(txt, (70, y_pos))
         
         self.surface.set_clip(clip_rect)
-        self.btn_back.draw(self.surface)
+        self.btn_back.draw(self.surface, self.mouse_pos)
 
     def draw_tutorial_screen(self):
         self.surface.fill(BG_COLOR)
@@ -356,7 +360,7 @@ class UI:
             txt = self.font.render(line, True, WHITE)
             self.surface.blit(txt, (50, 120 + i*40))
             
-        self.btn_back.draw(self.surface)
+        self.btn_back.draw(self.surface, self.mouse_pos)
 
     def draw_sidebar(self, score, last_words_info, unique_count, next_pieces):
         x_offset = GRID_WIDTH * TILE_SIZE
@@ -377,7 +381,7 @@ class UI:
         self.surface.blit(score_lbl, (x_offset+20, base_y))
         self.surface.blit(score_val, (x_offset+20, base_y+25))
         
-        self.btn_menu_ingame.draw(self.surface)
+        self.btn_menu_ingame.draw(self.surface, self.mouse_pos)
         
         log_y = base_y + 100
         log_lbl = self.font.render("LOGS:", True, WHITE)
@@ -397,13 +401,13 @@ class UI:
         title = self.title_font.render("PAUSED", True, WHITE)
         self.surface.blit(title, (SCREEN_WIDTH//2 - title.get_width()//2, 80))
         
-        self.btn_resume.draw(self.surface)
-        self.btn_save.draw(self.surface)
-        self.btn_setting_sub.draw(self.surface)
-        self.btn_unlocked_sub.draw(self.surface)
-        self.btn_achievements_sub.draw(self.surface)
-        self.btn_dict_sub.draw(self.surface)
-        self.btn_quit_main.draw(self.surface)
+        self.btn_resume.draw(self.surface, self.mouse_pos)
+        self.btn_save.draw(self.surface, self.mouse_pos)
+        self.btn_setting_sub.draw(self.surface, self.mouse_pos)
+        self.btn_unlocked_sub.draw(self.surface, self.mouse_pos)
+        self.btn_achievements_sub.draw(self.surface, self.mouse_pos)
+        self.btn_dict_sub.draw(self.surface, self.mouse_pos)
+        self.btn_quit_main.draw(self.surface, self.mouse_pos)
 
     def draw_message(self, message):
         text = self.big_font.render(message, True, CYAN)
@@ -434,14 +438,13 @@ class UI:
         self.surface.blit(high_surf, high_rect)
         self.surface.blit(word_surf, word_rect)
 
-        self.btn_gameover_restart.draw(self.surface)
-        self.btn_gameover_unlocked.draw(self.surface)
-        self.btn_gameover_achievements.draw(self.surface)
-        self.btn_gameover_menu.draw(self.surface)
+        self.btn_gameover_restart.draw(self.surface, self.mouse_pos)
+        self.btn_gameover_unlocked.draw(self.surface, self.mouse_pos)
+        self.btn_gameover_achievements.draw(self.surface, self.mouse_pos)
+        self.btn_gameover_menu.draw(self.surface, self.mouse_pos)
 
     def draw_achievement_notification(self, achievements):
         if not achievements: return
-        
         start_y = 20
         for ach_data in achievements:
             name = ach_data['name']

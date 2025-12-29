@@ -8,7 +8,7 @@ from settings import *
 from grid import Grid
 from tetromino import Tetromino, Block
 from dictionary_manager import DictionaryManager
-from achievements import AchievementManager # Mới
+from achievements import AchievementManager
 from ui import UI, Slider
 
 SETTINGS_FILE = "settings.json"
@@ -196,13 +196,23 @@ def main():
     high_score = game_data["high_score"]
     is_fullscreen = game_data.get("fullscreen", False)
     
-    flags = pygame.FULLSCREEN if is_fullscreen else 0
-    screen = pygame.display.set_mode((SCREEN_WIDTH, SCREEN_HEIGHT), flags)
+    # Cài đặt màn hình (Hỗ trợ Resize)
+    flags = pygame.RESIZABLE
+    if is_fullscreen:
+        flags = pygame.FULLSCREEN | pygame.RESIZABLE
+    
+    # window: Cửa sổ thực tế hiển thị
+    window = pygame.display.set_mode((SCREEN_WIDTH, SCREEN_HEIGHT), flags)
     pygame.display.set_caption("WordTris Deluxe")
+    
+    # virtual_surface: Màn hình ảo (kích thước cố định để vẽ game)
+    # Đây là bề mặt gốc mà game sẽ vẽ lên, sau đó mới scale ra window
+    virtual_surface = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT))
+    
     clock = pygame.time.Clock()
 
     dict_manager = DictionaryManager('dictionary.txt')
-    ui_manager = UI(screen)
+    ui_manager = UI(virtual_surface) # UI vẽ lên màn hình ảo
     achieve_manager = AchievementManager()
     
     sound_manager = SoundManager(game_data["current_track"], game_data["playback_mode"])
@@ -235,6 +245,11 @@ def main():
     active_achievements_display = []
     achieve_display_start = 0
 
+    # Các biến quản lý hiển thị
+    scale = 1.0
+    offset_x = 0
+    offset_y = 0
+
     def start_new_game():
         nonlocal game_grid, current_tetromino, next_pieces, score, discovered_words, log_messages, high_score
         current_settings = DataManager.load_settings()
@@ -254,13 +269,55 @@ def main():
         current_time = pygame.time.get_ticks()
         dt = clock.tick(FPS)
         
+        # --- TÍNH TOÁN SCALE VÀ OFFSET ĐỂ GIỮ TỈ LỆ ---
+        window_w, window_h = window.get_size()
+        virtual_w, virtual_h = virtual_surface.get_size()
+        
+        ratio_w = window_w / virtual_w
+        ratio_h = window_h / virtual_h
+        
+        # Chọn tỉ lệ nhỏ hơn để đảm bảo nội dung nằm trọn trong màn hình (Letterbox)
+        scale = min(ratio_w, ratio_h)
+        
+        new_w = int(virtual_w * scale)
+        new_h = int(virtual_h * scale)
+        
+        # Tính offset để căn giữa
+        offset_x = (window_w - new_w) // 2
+        offset_y = (window_h - new_h) // 2
+
+        # --- EVENT HANDLING ---
         events = pygame.event.get()
+        
+        # Tính toán tọa độ chuột ảo dựa trên scale và offset mới
+        raw_mouse_pos = pygame.mouse.get_pos()
+        # Trừ offset rồi chia scale để ra tọa độ gốc
+        virtual_mouse_x = int((raw_mouse_pos[0] - offset_x) / scale) if scale > 0 else 0
+        virtual_mouse_y = int((raw_mouse_pos[1] - offset_y) / scale) if scale > 0 else 0
+        virtual_mouse_pos = (virtual_mouse_x, virtual_mouse_y)
+        
+        # Cập nhật UI với chuột ảo
+        ui_manager.update_mouse(virtual_mouse_pos)
+
         for event in events:
             if event.type == pygame.QUIT:
                 DataManager.save_settings(music_vol, sfx_vol, game_speed_base, high_score, 
                                           sound_manager.current_track_index, sound_manager.playback_mode, is_fullscreen)
                 pygame.quit(); sys.exit()
             
+            # --- XỬ LÝ RESIZE ---
+            if event.type == pygame.VIDEORESIZE:
+                # Chỉ cần cập nhật window mode, các biến scale sẽ tự tính lại ở đầu vòng lặp
+                window = pygame.display.set_mode((event.w, event.h), pygame.RESIZABLE | (pygame.FULLSCREEN if is_fullscreen else 0))
+            
+            # --- SCALE EVENT POSITIONS ---
+            # Tạo event giả lập với tọa độ đã scale để truyền vào UI logic
+            if event.type in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP, pygame.MOUSEMOTION):
+                # Copy event và sửa pos
+                event.pos = virtual_mouse_pos
+                if hasattr(event, 'rel'):
+                    event.rel = (int(event.rel[0] / scale), int(event.rel[1] / scale)) if scale > 0 else (0,0)
+
             if event.type == MUSIC_END_EVENT:
                 sound_manager.on_music_end()
 
@@ -318,9 +375,10 @@ def main():
                     current_state = previous_state
                 
                 vol_changed = False
-                if sl_music.handle_event(event): music_vol = sl_music.val; vol_changed = True
-                if sl_sfx.handle_event(event): sfx_vol = sl_sfx.val; vol_changed = True
-                if sl_speed.handle_event(event): game_speed_base = sl_speed.val
+                # Slider logic update: cần truyền thêm mouse_pos ảo
+                if sl_music.handle_event(event, virtual_mouse_pos): music_vol = sl_music.val; vol_changed = True
+                if sl_sfx.handle_event(event, virtual_mouse_pos): sfx_vol = sl_sfx.val; vol_changed = True
+                if sl_speed.handle_event(event, virtual_mouse_pos): game_speed_base = sl_speed.val
                 if vol_changed: sound_manager.update_volume(music_vol, sfx_vol)
 
                 if ui_manager.btn_prev_music.is_clicked(event):
@@ -334,27 +392,23 @@ def main():
                 if ui_manager.btn_fullscreen.is_clicked(event):
                     sound_manager.play('click')
                     is_fullscreen = not is_fullscreen
-                    flags = pygame.FULLSCREEN if is_fullscreen else 0
-                    screen = pygame.display.set_mode((SCREEN_WIDTH, SCREEN_HEIGHT), flags)
-                    ui_manager.surface = screen # Update UI surface reference
+                    flags = pygame.RESIZABLE | (pygame.FULLSCREEN if is_fullscreen else 0)
+                    window = pygame.display.set_mode((window.get_width(), window.get_height()), flags)
                 
                 # --- RESET DEFAULTS ---
                 if ui_manager.btn_reset_defaults.is_clicked(event):
                     sound_manager.play('click')
-                    # Reset variables
                     music_vol = DEFAULT_MUSIC_VOL
                     sfx_vol = DEFAULT_SFX_VOL
                     game_speed_base = DEFAULT_GAME_SPEED
                     is_fullscreen = DEFAULT_FULLSCREEN
-                    # Update sliders
                     sl_music.val = music_vol; sl_music.update_knob_position()
                     sl_sfx.val = sfx_vol; sl_sfx.update_knob_position()
                     sl_speed.val = game_speed_base; sl_speed.update_knob_position()
-                    # Apply changes
                     sound_manager.update_volume(music_vol, sfx_vol)
-                    flags = pygame.FULLSCREEN if is_fullscreen else 0
-                    screen = pygame.display.set_mode((SCREEN_WIDTH, SCREEN_HEIGHT), flags)
-                    ui_manager.surface = screen
+                    
+                    flags = pygame.RESIZABLE | (pygame.FULLSCREEN if is_fullscreen else 0)
+                    window = pygame.display.set_mode((window.get_width(), window.get_height()), flags)
                     msg_text = "Settings Reset!"; msg_timer = current_time
 
             elif current_state == 'DICTIONARY':
@@ -515,7 +569,9 @@ def main():
                         DataManager.save_settings(music_vol, sfx_vol, game_speed_base, high_score,
                                                   sound_manager.current_track_index, sound_manager.playback_mode, is_fullscreen)
 
-        screen.fill(BG_COLOR)
+        # --- DRAWING (SCALE) ---
+        # 1. Vẽ tất cả lên virtual_surface (màn hình ảo cố định)
+        virtual_surface.fill(BG_COLOR)
 
         if current_state == 'MENU': ui_manager.draw_main_menu()
         elif current_state == 'SETTINGS':
@@ -526,8 +582,8 @@ def main():
         elif current_state == 'ACHIEVEMENTS': ui_manager.draw_achievements_screen(achieve_manager, achieve_scroll_y) 
         elif current_state == 'TUTORIAL': ui_manager.draw_tutorial_screen()
         elif current_state in ['PLAYING', 'INGAME_MENU', 'ANIMATING', 'GAMEOVER']:
-            game_grid.draw(screen, is_animating=(current_state=='ANIMATING'))
-            if current_state != 'ANIMATING': current_tetromino.draw(screen)
+            game_grid.draw(virtual_surface, is_animating=(current_state=='ANIMATING'))
+            if current_state != 'ANIMATING': current_tetromino.draw(virtual_surface)
             ui_manager.draw_sidebar(score, log_messages, len(discovered_words), next_pieces)
             if current_state == 'INGAME_MENU': ui_manager.draw_ingame_menu_overlay()
             elif current_state == 'GAMEOVER': ui_manager.draw_game_over(score, high_score, len(discovered_words))
@@ -539,6 +595,14 @@ def main():
                     active_achievements_display = []
         
         if current_time - msg_timer < 1500: ui_manager.draw_message(msg_text)
+
+        # 2. Scale virtual_surface và vẽ lên window thật
+        # Xóa màn hình thật (viền đen)
+        window.fill(BLACK)
+        
+        # Dùng smoothscale để giảm răng cưa/mờ
+        scaled_surface = pygame.transform.smoothscale(virtual_surface, (new_w, new_h))
+        window.blit(scaled_surface, (offset_x, offset_y))
 
         pygame.display.flip()
 
